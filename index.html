@@ -286,7 +286,8 @@
       const t = String(title || "진리로교회 알림");
       const b = String(body || "");
       if (!("Notification" in window) || Notification.permission !== "granted") return;
-      const opts = { body: b, icon: "./Icon.png", badge: "./Badge.png" };
+      const pwaUrl = new URL("./?source=pwa", window.location.href).href;
+      const opts = { body: b, icon: "./Icon.png", badge: "./Badge.png", data: { url: pwaUrl } };
       if (swRegistrationRef && typeof swRegistrationRef.showNotification === "function") {
         swRegistrationRef.showNotification(t, opts).catch(function() {
           try { new Notification(t, opts); } catch (e) {}
@@ -303,7 +304,7 @@
       }
       try {
         if (!swRegistrationRef) {
-          swRegistrationRef = await navigator.serviceWorker.register("./sw.js");
+          swRegistrationRef = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
         }
         let perm = Notification.permission;
         if (perm === "default" && askPermissionIfDefault) {
@@ -335,8 +336,9 @@
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function() {
-        navigator.serviceWorker.register("./sw.js").then(function(reg) {
+        navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(function(reg) {
           swRegistrationRef = reg;
+          try { reg.update(); } catch (e) {}
           if ("Notification" in window && Notification.permission === "granted") {
             fetchAndSendFcmToken(false);
           }
@@ -360,6 +362,18 @@
         el.style.display = "none";
       }, 2200);
     }
+
+    function ensureStandalonePwaUrlMarker() {
+      if (!isRunningStandalone()) return;
+      try {
+        const u = new URL(window.location.href);
+        if (u.searchParams.get("source") !== "pwa") {
+          u.searchParams.set("source", "pwa");
+          history.replaceState(null, "", u.pathname + u.search + u.hash);
+        }
+      } catch (e) {}
+    }
+    ensureStandalonePwaUrlMarker();
 
     function armBackGuardState() {
       try {
@@ -412,6 +426,7 @@
           try {
             history.replaceState(null, "", window.location.pathname + window.location.search);
           } catch (e) {}
+          ensureStandalonePwaUrlMarker();
         }
       } catch (e) {}
 
