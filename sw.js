@@ -10,6 +10,59 @@ firebase.initializeApp({
   appId: "1:327026457231:web:ea72faeff93bc0e0b74efa"
 });
 
+function buildPwaLaunchUrl(rawUrl) {
+  const scopeBase = (self.registration && self.registration.scope)
+    ? self.registration.scope
+    : 'https://app.jinriro.or.kr/';
+  try {
+    const baseObj = new URL(scopeBase);
+    const parsed = rawUrl ? new URL(rawUrl, baseObj.href) : new URL(baseObj.href);
+    if (parsed.origin === baseObj.origin) {
+      if (!parsed.pathname || parsed.pathname === '') {
+        parsed.pathname = '/';
+      }
+      parsed.searchParams.set('source', 'pwa');
+      return parsed.href;
+    }
+    return parsed.href;
+  } catch (e) {
+    return scopeBase + (scopeBase.indexOf('?') === -1 ? '?source=pwa' : '&source=pwa');
+  }
+}
+
+// ★ Firebase SDK 기본 클릭 핸들러보다 먼저 등록해 크롬 새 탭 열림 방지
+self.addEventListener('notificationclick', function(event) {
+  if (typeof event.stopImmediatePropagation === 'function') {
+    event.stopImmediatePropagation();
+  }
+  event.notification.close();
+
+  const rawUrl = (event.notification && event.notification.data && event.notification.data.url)
+    ? event.notification.data.url
+    : '';
+  const targetUrl = buildPwaLaunchUrl(rawUrl);
+  const scopeOrigin = new URL(targetUrl).origin;
+
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
+      // 1순위: 이미 열려 있는 설치형 앱(standalone PWA) 창만 찾아 포커스 (일반 크롬 탭 무시)
+      for (let i = 0; i < clientList.length; i++) {
+        const client = clientList[i];
+        try {
+          const cUrl = new URL(client.url);
+          if (cUrl.origin === scopeOrigin && cUrl.searchParams.get('source') === 'pwa' && 'focus' in client) {
+            return client.focus();
+          }
+        } catch (e) {}
+      }
+      // 2순위: 설치된 앱이 닫혀 있으면 start_url(/?source=pwa)로 WebAPK 실행
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
+
 const messaging = firebase.messaging();
 
 self.addEventListener('install', function(event) {
@@ -36,31 +89,9 @@ messaging.onBackgroundMessage(function(payload) {
     tag: data.tag || 'jinriro_default_tag',
     renotify: false,
     data: {
-      url: data.link || 'https://app.jinriro.or.kr'
+      url: buildPwaLaunchUrl(data.link || '')
     }
   };
 
   return self.registration.showNotification(title, options);
-});
-
-// 알림 클릭 시 웹앱 창 열기 또는 포커스 이동
-self.addEventListener('notificationclick', function(event) {
-  event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url)
-    ? event.notification.data.url
-    : 'https://app.jinriro.or.kr';
-
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
-      for (let i = 0; i < clientList.length; i++) {
-        const client = clientList[i];
-        if (client.url.indexOf('jinriro.or.kr') !== -1 && 'focus' in client) {
-          return client.focus();
-        }
-      }
-      if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
-      }
-    })
-  );
 });
