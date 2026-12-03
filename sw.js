@@ -10,16 +10,21 @@ firebase.initializeApp({
   appId: "1:327026457231:web:ea72faeff93bc0e0b74efa"
 });
 
+function getScopeBaseUrl() {
+  if (self.registration && self.registration.scope) {
+    return self.registration.scope;
+  }
+  return new URL('./', self.location.href).href;
+}
+
 function buildPwaLaunchUrl(rawUrl) {
-  const scopeBase = (self.registration && self.registration.scope)
-    ? self.registration.scope
-    : 'https://app.jinriro.or.kr/';
+  const scopeBase = getScopeBaseUrl();
   try {
     const baseObj = new URL(scopeBase);
     const parsed = rawUrl ? new URL(rawUrl, baseObj.href) : new URL(baseObj.href);
     if (parsed.origin === baseObj.origin) {
-      if (!parsed.pathname || parsed.pathname === '') {
-        parsed.pathname = '/';
+      if (!parsed.pathname || !parsed.pathname.startsWith(baseObj.pathname)) {
+        parsed.pathname = baseObj.pathname;
       }
       parsed.searchParams.set('source', 'pwa');
       return parsed.href;
@@ -41,7 +46,7 @@ self.addEventListener('notificationclick', function(event) {
     ? event.notification.data.url
     : '';
   const targetUrl = buildPwaLaunchUrl(rawUrl);
-  const scopeOrigin = new URL(targetUrl).origin;
+  const scopeObj = new URL(getScopeBaseUrl());
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
@@ -50,12 +55,17 @@ self.addEventListener('notificationclick', function(event) {
         const client = clientList[i];
         try {
           const cUrl = new URL(client.url);
-          if (cUrl.origin === scopeOrigin && cUrl.searchParams.get('source') === 'pwa' && 'focus' in client) {
+          if (
+            cUrl.origin === scopeObj.origin &&
+            cUrl.pathname.startsWith(scopeObj.pathname) &&
+            cUrl.searchParams.get('source') === 'pwa' &&
+            'focus' in client
+          ) {
             return client.focus();
           }
         } catch (e) {}
       }
-      // 2순위: 설치된 앱이 닫혀 있으면 start_url(/?source=pwa)로 WebAPK 실행
+      // 2순위: 설치된 앱이 닫혀 있으면 start_url(./?source=pwa)로 WebAPK 실행
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }
