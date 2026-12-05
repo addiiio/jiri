@@ -17,19 +17,12 @@ function getScopeBaseUrl() {
   return new URL('./', self.location.href).href;
 }
 
-function buildPwaLaunchUrl(rawUrl) {
+function buildPwaLaunchUrl() {
   const scopeBase = getScopeBaseUrl();
   try {
-    const baseObj = new URL(scopeBase);
-    const parsed = rawUrl ? new URL(rawUrl, baseObj.href) : new URL(baseObj.href);
-    if (parsed.origin === baseObj.origin) {
-      if (!parsed.pathname || !parsed.pathname.startsWith(baseObj.pathname)) {
-        parsed.pathname = baseObj.pathname;
-      }
-      parsed.searchParams.set('source', 'pwa');
-      return parsed.href;
-    }
-    return parsed.href;
+    const u = new URL(scopeBase);
+    u.searchParams.set('source', 'pwa');
+    return u.href;
   } catch (e) {
     return scopeBase + (scopeBase.indexOf('?') === -1 ? '?source=pwa' : '&source=pwa');
   }
@@ -42,10 +35,7 @@ self.addEventListener('notificationclick', function(event) {
   }
   event.notification.close();
 
-  const rawUrl = (event.notification && event.notification.data && event.notification.data.url)
-    ? event.notification.data.url
-    : '';
-  const targetUrl = buildPwaLaunchUrl(rawUrl);
+  const targetUrl = buildPwaLaunchUrl();
   const scopeObj = new URL(getScopeBaseUrl());
 
   event.waitUntil(
@@ -65,7 +55,7 @@ self.addEventListener('notificationclick', function(event) {
           }
         } catch (e) {}
       }
-      // 2순위: 설치된 앱이 닫혀 있으면 start_url(./?source=pwa)로 WebAPK 실행
+      // 2순위: 설치된 앱이 닫혀 있으면 현재 scope의 start_url(./?source=pwa)로 WebAPK 실행
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }
@@ -99,7 +89,7 @@ messaging.onBackgroundMessage(function(payload) {
     tag: data.tag || 'jinriro_default_tag',
     renotify: false,
     data: {
-      url: buildPwaLaunchUrl(data.link || '')
+      url: buildPwaLaunchUrl()
     }
   };
 
