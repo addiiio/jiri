@@ -5,6 +5,10 @@
 
   <script>
   (function() {
+    // 1. 이미 홈 화면에 설치된 웹앱(PWA)으로 실행 중이면 아무것도 하지 않고 종료
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) return;
+    
     // ▼ 본인의 Cloudflare 도메인 주소를 입력하세요
     const myDomain = "https://내도메인.com";
     const ua = navigator.userAgent.toLowerCase();
