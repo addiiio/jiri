@@ -2,6 +2,77 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
+
+  <script>
+  (function() {
+    // ▼ 본인의 Cloudflare 도메인 주소를 입력하세요
+    const myDomain = "https://내도메인.com";
+    const ua = navigator.userAgent.toLowerCase();
+
+    const isAndroid = /android/.test(ua);
+    const isIOS = /iphone|ipad|ipod/.test(ua);
+    const isMac = /macintosh|mac os x/.test(ua) && !isIOS;
+    const isWindows = /windows/.test(ua);
+
+    // 인앱 브라우저 감지 (카톡, 인스타, 페이스북, 네이버, 라인 등)
+    const isKakao = /kakaotalk/.test(ua);
+    const isInApp = isKakao || /instagram|fbav|fban|naver|line|daum/.test(ua);
+
+    // 1. 안드로이드: 인앱 브라우저거나 크롬이 아니면 크롬 강제 실행
+    if (isAndroid) {
+      const isChrome = /chrome/.test(ua) && !/edg|opr|samsungbrowser|whale/.test(ua);
+      if (isInApp || !isChrome) {
+        const cleanUrl = myDomain.replace(/^https?:\/\//, "");
+        location.href = `intent://${cleanUrl}#Intent;scheme=https;package=com.android.chrome;end`;
+        return;
+      }
+    }
+
+    // 2. 아이폰/아이패드
+    if (isIOS) {
+      if (isKakao) {
+        // 카톡은 공식 외부 브라우저(사파리) 호출 스킴 실행
+        location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(myDomain)}`;
+        return;
+      } else if (isInApp) {
+        // 인스타/네이버 등 타 앱 인앱 브라우저일 경우 안내 오버레이 표시
+        window.addEventListener("DOMContentLoaded", function() {
+          showGuide("원활한 이용을 위해 우측 상단(또는 하단) 메뉴를 눌러<br><b>'Safari로 열기'</b>를 선택해 주세요.");
+        });
+        return;
+      }
+    }
+
+    // 3. 윈도우 PC: 크롬이 아닌 브라우저(엣지 등)로 열렸을 때 안내
+    if (isWindows) {
+      const isChrome = /chrome/.test(ua) && !/edg|opr|whale/.test(ua);
+      if (!isChrome) {
+        window.addEventListener("DOMContentLoaded", function() {
+          showGuide("이 사이트는 <b>Google Chrome</b>에 최적화되어 있습니다.<br>주소를 복사해 크롬 브라우저에서 열어주세요.");
+        });
+      }
+    }
+
+    // 4. 맥(Mac): 사파리가 아닌 브라우저로 열렸을 때 안내
+    if (isMac) {
+      const isSafari = /safari/.test(ua) && !/chrome|chromium|edg|firefox|whale/.test(ua);
+      if (!isSafari) {
+        window.addEventListener("DOMContentLoaded", function() {
+          showGuide("이 사이트는 <b>Safari</b>에 최적화되어 있습니다.<br>주소를 복사해 사파리 브라우저에서 열어주세요.");
+        });
+      }
+    }
+
+    // 안내 배너 표시 함수
+    function showGuide(message) {
+      const banner = document.createElement("div");
+      banner.style.cssText = "position:fixed;top:0;left:0;width:100%;background:#111;color:#fff;padding:16px;text-align:center;font-size:14px;line-height:1.5;z-index:999999;box-sizing:border-box;";
+      banner.innerHTML = message + `<br><button onclick="navigator.clipboard.writeText('${myDomain}');alert('주소가 복사되었습니다.');" style="margin-top:8px;padding:6px 12px;border:none;border-radius:4px;background:#fff;color:#111;font-weight:bold;cursor:pointer;">링크 주소 복사하기</button>`;
+      document.body.prepend(banner);
+    }
+  })();
+</script>
+  
   <meta id="pwa-viewport-meta" name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>진리로교회</title>
   <link rel="manifest" href="./manifest.json">
