@@ -202,6 +202,79 @@
       line-height: 1.4;
       pointer-events: none;
     }
+    /* QR 스캐너 오버레이 */
+    #qr-scanner-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 20000;
+      background: #000000;
+      flex-direction: column;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    #qr-scanner-overlay.open {
+      display: flex;
+    }
+    .qr-scan-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #ffffff;
+      flex-shrink: 0;
+      z-index: 2;
+    }
+    .qr-scan-title {
+      font-size: 16px;
+      font-weight: 800;
+    }
+    .qr-scan-close-btn {
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .qr-scan-viewport {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: #000000;
+    }
+    #qr-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .qr-scan-guide-box {
+      position: absolute;
+      width: min(250px, 68vw);
+      height: min(250px, 68vw);
+      border: 3px solid #38bdf8;
+      border-radius: 18px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.48);
+      pointer-events: none;
+    }
+    .qr-scan-footer {
+      padding: 14px 16px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #e2e8f0;
+      text-align: center;
+      font-size: 13.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+      z-index: 2;
+    }
   </style>
 </head>
 <body>
@@ -223,6 +296,20 @@
     ></iframe>
   </div>
   <div id="pwa-back-toast"></div>
+
+  <!-- QR 스캐너 오버레이 (바깥쪽 PWA 최상위에서 카메라 안전 구동) -->
+  <div id="qr-scanner-overlay">
+    <div class="qr-scan-header">
+      <span class="qr-scan-title">📷 QR 코드 스캔</span>
+      <button type="button" id="qr-scan-close-btn" class="qr-scan-close-btn">✕ 닫기</button>
+    </div>
+    <div class="qr-scan-viewport">
+      <video id="qr-video" playsinline muted autoplay></video>
+      <div class="qr-scan-guide-box"></div>
+    </div>
+    <div id="qr-scan-status" class="qr-scan-footer">네모 안에 QR 코드를 맞춰 주세요.</div>
+    <canvas id="qr-canvas" style="display:none;"></canvas>
+  </div>
 
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging-compat.js"></script>
@@ -468,6 +555,11 @@
 
     window.addEventListener("popstate", function() {
       if (pwaAllowExit) return;
+      // QR 스캐너가 열려 있으면 뒤로가기 시 카메라만 깔끔하게 종료
+      if (typeof window.__jinriCloseQrIfOpen === "function" && window.__jinriCloseQrIfOpen()) {
+        armBackGuardState();
+        return;
+      }
       const now = Date.now();
       if (now - pwaLastBackAt < 2200) {
         pwaAllowExit = true;
@@ -781,6 +873,207 @@
             message: "음성 인식을 시작할 수 없습니다."
           });
         }
+      }
+    });
+  })();
+  </script>
+  <script>
+  // 7. QR 코드 카메라 스캐너 (후면 카메라 고정, iOS playsinline/muted 대응, 종료 시 트랙 완전 해제)
+  (function() {
+    let qrStream = null;
+    let qrRafId = null;
+    let qrScanLocked = false;
+    let qrTargetWin = null;
+    let qrTargetOrigin = "";
+    let jsQrLoadPromise = null;
+    let nativeBarcodeDetector = null;
+    let nativeDetectBusy = false;
+
+    const overlay = document.getElementById("qr-scanner-overlay");
+    const videoEl = document.getElementById("qr-video");
+    const canvasEl = document.getElementById("qr-canvas");
+    const statusEl = document.getElementById("qr-scan-status");
+    const closeBtn = document.getElementById("qr-scan-close-btn");
+
+    function isAllowedOrigin(origin) {
+      if (!origin) return false;
+      return origin === "https://script.google.com" ||
+        /^https:\/\/[a-z0-9-]+\.(?:script\.)?googleusercontent\.com$/i.test(origin);
+    }
+
+    function sendToFrame(payload) {
+      if (!qrTargetWin || !qrTargetOrigin) return;
+      try { qrTargetWin.postMessage(payload, qrTargetOrigin); } catch (e) {}
+    }
+
+    function ensureJsQrLoaded() {
+      if (typeof window.jsQR === "function") return Promise.resolve(true);
+      if (jsQrLoadPromise) return jsQrLoadPromise;
+      jsQrLoadPromise = new Promise(function(resolve) {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js";
+        s.async = true;
+        s.onload = function() { resolve(typeof window.jsQR === "function"); };
+        s.onerror = function() { jsQrLoadPromise = null; resolve(false); };
+        document.head.appendChild(s);
+      });
+      return jsQrLoadPromise;
+    }
+
+    function stopQrScanner(notifyClose) {
+      qrScanLocked = true;
+      if (qrRafId) {
+        cancelAnimationFrame(qrRafId);
+        qrRafId = null;
+      }
+      if (qrStream) {
+        try {
+          qrStream.getTracks().forEach(function(t) {
+            try { t.stop(); } catch (e) {}
+          });
+        } catch (e) {}
+        qrStream = null;
+      }
+      if (videoEl) {
+        try { videoEl.pause(); } catch (e) {}
+        try { videoEl.srcObject = null; } catch (e) {}
+      }
+      if (overlay) overlay.classList.remove("open");
+      if (notifyClose) {
+        sendToFrame({ type: "JINRI_QR_CLOSED" });
+      }
+    }
+
+    window.__jinriCloseQrIfOpen = function() {
+      if (overlay && overlay.classList.contains("open")) {
+        stopQrScanner(true);
+        return true;
+      }
+      return false;
+    };
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", function() {
+        stopQrScanner(true);
+      });
+    }
+
+    document.addEventListener("visibilitychange", function() {
+      if (document.hidden && overlay && overlay.classList.contains("open")) {
+        stopQrScanner(true);
+      }
+    });
+
+    function onQrDetected(rawValue) {
+      if (qrScanLocked) return;
+      const code = String(rawValue || "").trim();
+      if (!code) return;
+      qrScanLocked = true;
+      stopQrScanner(false);
+      sendToFrame({ type: "JINRI_QR_RESULT", code: code });
+    }
+
+    function scanLoop() {
+      if (qrScanLocked || !qrStream || !videoEl) return;
+      if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        if (nativeBarcodeDetector && !nativeDetectBusy) {
+          nativeDetectBusy = true;
+          nativeBarcodeDetector.detect(videoEl).then(function(barcodes) {
+            nativeDetectBusy = false;
+            if (!qrScanLocked && barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+              onQrDetected(barcodes[0].rawValue);
+            }
+          }).catch(function() {
+            nativeDetectBusy = false;
+          });
+        } else if (typeof window.jsQR === "function" && canvasEl) {
+          const w = Math.min(videoEl.videoWidth, 640);
+          const h = Math.round(videoEl.videoHeight * (w / videoEl.videoWidth));
+          if (canvasEl.width !== w) canvasEl.width = w;
+          if (canvasEl.height !== h) canvasEl.height = h;
+          const ctx = canvasEl.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(videoEl, 0, 0, w, h);
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const found = window.jsQR(imgData.data, w, h, { inversionAttempts: "dontInvert" });
+            if (found && found.data) {
+              onQrDetected(found.data);
+              return;
+            }
+          }
+        }
+      }
+      qrRafId = requestAnimationFrame(scanLoop);
+    }
+
+    async function startQrScanner(sourceWin, origin) {
+      qrTargetWin = sourceWin;
+      qrTargetOrigin = origin;
+      stopQrScanner(false);
+      qrScanLocked = false;
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        sendToFrame({ type: "JINRI_QR_ERROR", message: "이 브라우저에서는 카메라 기능을 지원하지 않습니다." });
+        return;
+      }
+      if (overlay) overlay.classList.add("open");
+      if (statusEl) statusEl.innerText = "카메라를 준비하는 중입니다...";
+
+      let useNative = false;
+      if ("BarcodeDetector" in window) {
+        try {
+          const formats = await window.BarcodeDetector.getSupportedFormats();
+          if (Array.isArray(formats) && formats.indexOf("qr_code") !== -1) {
+            nativeBarcodeDetector = new window.BarcodeDetector({ formats: ["qr_code"] });
+            useNative = true;
+          }
+        } catch (e) {}
+      }
+      if (!useNative) {
+        nativeBarcodeDetector = null;
+        const ok = await ensureJsQrLoaded();
+        if (!ok) {
+          stopQrScanner(false);
+          sendToFrame({ type: "JINRI_QR_ERROR", message: "QR 스캐너 모듈을 불러오지 못했습니다. 네트워크를 확인해 주세요." });
+          return;
+        }
+      }
+
+      try {
+        qrStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false
+        });
+      } catch (err) {
+        try {
+          qrStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err2) {
+          stopQrScanner(false);
+          const msg = (err2 && (err2.name === "NotAllowedError" || err2.name === "PermissionDeniedError"))
+            ? "카메라 권한이 거부되었습니다. 브라우저 설정에서 카메라를 허용해 주세요."
+            : "카메라를 열 수 없습니다. 다른 앱에서 카메라를 사용 중인지 확인해 주세요.";
+          sendToFrame({ type: "JINRI_QR_ERROR", message: msg });
+          return;
+        }
+      }
+
+      if (qrScanLocked) {
+        stopQrScanner(false);
+        return;
+      }
+      videoEl.srcObject = qrStream;
+      try { await videoEl.play(); } catch (e) {}
+      if (statusEl) statusEl.innerText = "네모 안에 QR 코드를 맞춰 주세요.";
+      qrRafId = requestAnimationFrame(scanLoop);
+    }
+
+    window.addEventListener("message", function(e) {
+      if (!isAllowedOrigin(e.origin)) return;
+      const data = e && e.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === "JINRI_START_QR") {
+        startQrScanner(e.source, e.origin);
+      } else if (data.type === "JINRI_STOP_QR") {
+        stopQrScanner(false);
       }
     });
   })();
