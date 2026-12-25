@@ -83,6 +83,17 @@
   <link rel="icon" type="image/png" href="./Icon.png">
   <link rel="apple-touch-icon" href="./Icon.png">
   <meta name="theme-color" content="#ffffff">
+  <script id="jinri-pwa-theme-restore">
+    (function () {
+      try {
+        var c = localStorage.getItem("jinri_pwa_theme_color");
+        if (c && /^#[0-9a-fA-F]{6}$/.test(c)) {
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", c);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -701,6 +712,18 @@
         window.location.reload();
       } else if (data.type === "JINRI_OPEN_EXTERNAL") {
         openNaverOrExternalApp(String(data.url || ""), String(data.mode || ""));
+      } else if (data.type === "JINRI_THEME_COLOR") {
+        const c = String(data.color || "").trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(c)) {
+          let meta = document.querySelector('meta[name="theme-color"]');
+          if (!meta) {
+            meta = document.createElement("meta");
+            meta.setAttribute("name", "theme-color");
+            document.head.appendChild(meta);
+          }
+          meta.setAttribute("content", c);
+          try { localStorage.setItem("jinri_pwa_theme_color", c); } catch (err) {}
+        }
       } else if (data.type === "JINRI_STORAGE_SET") {
         const k = String(data.key || "");
         if (k.indexOf(ALLOWED_PREFIX) === 0 && k !== TOKEN_STORAGE_KEY) {
